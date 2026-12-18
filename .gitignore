@@ -1,0 +1,10 @@
+.venv/
+.env
+.cache/
+results/
+__pycache__/
+.pytest_cache/
+privacygym.db
+frontend/node_modules/
+frontend/.next/
+node_modules/

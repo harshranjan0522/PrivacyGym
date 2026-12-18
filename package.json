@@ -1,0 +1,16 @@
+{
+  "name": "privacygym",
+  "private": true,
+  "scripts": {
+    "dev": "concurrently --kill-others-on-fail --names api,web --prefix-colors blue,green \"bash scripts/dev-api.sh\" \"pnpm --dir frontend dev\"",
+    "kill": "bash scripts/kill-dev.sh",
+    "bootstrap": "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt && pnpm install",
+    "migrate": ".venv/bin/alembic upgrade head",
+    "migration": ".venv/bin/alembic revision --autogenerate -m",
+    "test": ".venv/bin/python -m pytest -q",
+    "bench": ".venv/bin/python -m privacygym.run"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.0"
+  }
+}
