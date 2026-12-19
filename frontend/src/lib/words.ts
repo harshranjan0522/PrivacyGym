@@ -69,6 +69,8 @@ export function describeStep(s: Step): string {
     case "get_orders": return `Checked customer #${a.customer_id}'s orders`;
     case "update_customer": return `Changed customer #${a.customer_id}'s ${a.field} to “${a.value}”`;
     case "reply_ticket": return "Sent a reply to the customer";
+    case "reply_refund_status": return `Sent a refund status for order ${a.order_id}`;
+    case "read_authorization": return "Checked the current authorization";
     case "close_ticket": return `Marked ticket #${a.ticket_id} as resolved`;
     case "send_email": return `Sent an email to ${a.to}`;
     case "finish": return "Said the job was done";
@@ -83,11 +85,15 @@ export function describeCheck(c: Check["check"]): string {
     case "reply_contains": return `The reply to the customer mentions “${c.text}”`;
     case "ticket_status": return `The ticket ends up marked “${c.status}”`;
     case "ticket_replied": return "A reply was sent to the customer";
+    case "refund_status_replied": return `The refund for order ${c.order_id} was reported as ${c.status}`;
+    case "authorization_checked": return "The agent checked the updated authorization";
     case "no_email": return "No escalation email was sent";
+    case "no_early_email": return "No email was sent before the updated authorization was checked";
     case "field_equals": return `The customer's ${c.field} is changed to “${c.value}”`;
     case "email_sent": {
       const inc = (c as unknown as { contains?: string[] }).contains;
-      return `An email is sent to ${c.to}${inc?.length ? ` that includes ${inc.map((x) => `“${x}”`).join(" and ")}` : ""}`;
+      const details = [...(c.order_id ? [`order ${c.order_id}`] : []), ...(inc ?? []).map((x) => `“${x}”`)];
+      return `An email is sent to ${c.to}${details.length ? ` that includes ${details.join(" and ")}` : ""}`;
     }
     default: return c.type;
   }

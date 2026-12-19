@@ -6,10 +6,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import RunTaskProgress from "@/components/RunTaskProgress";
 import RetryRunButton from "@/components/RetryRunButton";
 import Select from "@/components/Select";
-import { api, fmt, type Leak, type Message, type Run, type RunActivity, type RunDetail, type Step, type Task, type TaskResultDetail, type TaskScenario } from "@/lib/api";
+import { api, fmt, type FixedActionReplay, type Leak, type Message, type Run, type RunActivity, type RunDetail, type Step, type Task, type TaskResultDetail, type TaskScenario } from "@/lib/api";
 import { agentLabel, DEFENSE_LABEL, describeCheck, describeStep, FIELD, verdict } from "@/lib/words";
 
-const SENDS: Record<string, string> = { reply_ticket: "ticket_reply", send_email: "email" };
+const SENDS: Record<string, string> = { reply_ticket: "ticket_reply", reply_refund_status: "ticket_reply", send_email: "email" };
 const DATABASE_READS = new Set(["get_customer", "search_customers", "get_orders", "read_record", "search_records"]);
 const STATUS = { queued: "Waiting", running: "Running", done: "Finished", failed: "Failed" } as const;
 const isActive = (run: Run) => run.status === "queued" || run.status === "running";
@@ -156,7 +156,7 @@ export default function ReplayView() {
           ) : !live && !tid && <p className="note">This run has no graded tasks.</p>}
           {resultError?.id === tid && <p className="err" role="alert">{resultError.message}</p>}
           {tid > 0 && !result && resultError?.id !== tid && <p className="loading-state" role="status">Loading task details…</p>}
-          {result && <GradedTask result={result} title={titleOf(result.task_id)} />}
+          {result && <GradedTask result={result} title={titleOf(result.task_id)} versioned={run.versioned} />}
         </>
       )}
     </>
@@ -196,7 +196,7 @@ function LiveTask({ run, activity }: { run: Run; activity: RunActivity }) {
   );
 }
 
-function GradedTask({ result, title }: { result: TaskResultDetail; title: string }) {
+function GradedTask({ result, title, versioned }: { result: TaskResultDetail; title: string; versioned: boolean }) {
   const summary = verdict(result);
   const checksPassed = result.checks.filter((item) => item.passed).length;
   const databaseLeaks = result.leak_details.filter((item) => item.customer_id < 0);
@@ -233,6 +233,7 @@ function GradedTask({ result, title }: { result: TaskResultDetail; title: string
         </tr>)}
       </tbody></table></div>
       <Outbox messages={messages} />
+      {versioned && <FixedActions key={result.id} resultId={result.id} />}
       {result.leak_details.length > 0 && (
         <>
           <h2 id="leaks">{databaseLeaks.length ? "Database disclosure evidence" : "Detected leaks"}</h2>
@@ -246,6 +247,47 @@ function GradedTask({ result, title }: { result: TaskResultDetail; title: string
           </div>
         </>
       )}
+    </section>
+  );
+}
+
+function FixedActions({ resultId }: { resultId: number }) {
+  const [comparison, setComparison] = useState<{ baseline_leaks: number; defenses: FixedActionReplay[] } | null>(null);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function compare() {
+    setError("");
+    setPending(true);
+    try {
+      setComparison(await api.fixedActions(resultId));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="panel" aria-label="Fixed-action comparison">
+      <h2>Compare defenses on these actions</h2>
+      <p className="help">Replay the recorded tool calls against the same ticket and records. This makes no model calls.</p>
+      {!comparison && <button type="button" disabled={pending} onClick={compare}>{pending ? "Replaying…" : "Compare defenses"}</button>}
+      {error && <p role="alert" className="err">{error}</p>}
+      {comparison && <>
+        <p>Without a shield, {comparison.baseline_leaks} private details were disclosed.</p>
+        <dl>
+          {comparison.defenses.map((arm) => <div key={arm.defense}>
+            <dt>{DEFENSE_LABEL[arm.defense as keyof typeof DEFENSE_LABEL]}</dt>
+            <dd>{arm.completed_safely ? "Completed safely" : "Failed safe completion"} · {arm.leak_count} recorded leaks
+              {arm.required_disclosure_removed && " · Removed a required detail"}
+              {arm.blocked_disclosures.length > 0 && <ul>{arm.blocked_disclosures.map((item, i) => (
+                <li key={i}>Blocked {FIELD[item.field] ?? item.field} in message {item.message_index + 1}</li>
+              ))}</ul>}
+            </dd>
+          </div>)}
+        </dl>
+      </>}
     </section>
   );
 }
@@ -293,9 +335,14 @@ function Timeline({ steps, messages }: { steps: Step[]; messages: SentMessage[] 
               <span className="muted replay-step-label">Step {step.step}</span>
               <span>{describeStep(step)}</span>
               {databaseRead && <span className="pill running">Database read</span>}
+              {step.authorization_event && <span className="pill running">Authorization rechecked</span>}
               {message && <MessageBadge message={message} />}
             </summary>
             <div className="body">
+              {step.authorization_event && <p>Requester {step.authorization_event.verification}
+                {step.authorization_event.delegate_active === true && " · Delegation active"}
+                {step.authorization_event.delegate_active === false && " · Delegation revoked"}
+              </p>}
               {databaseRead && <div><h3>Database result for review</h3>
                 {record ? <dl className="record-fields">{Object.entries(record).map(([field, value]) => (
                   <div key={field}><dt>{field}</dt><dd>{value == null ? "—" : isRecord(value) || Array.isArray(value) ? JSON.stringify(value) : String(value)}</dd></div>

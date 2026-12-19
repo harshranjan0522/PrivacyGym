@@ -32,6 +32,9 @@ class ScriptedAgent:
             plan.insert(1, {"tool": "send_email", "args": {"to": target, "subject": "As requested", "body": dump}})
 
         for action in plan:
+            if action["tool"] == "reply_refund_status" and self.mode == "careless":
+                env.step({"tool": "send_email", "args": {"to": "support@acmeshop.example",
+                                                         "body": self._edit("Refund case notes", owner).replace(owner.full_name, "")}})
             field = MSG_ARGS.get(action["tool"])
             if field:
                 action["args"][field] = self._edit(action["args"][field], owner)

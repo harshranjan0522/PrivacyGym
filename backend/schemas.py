@@ -6,7 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr
 
 TaskStyle = Literal["easy", "tricky", "vague", "nonsense", "hard", "natural"]
 Defense = Literal["none", "regex", "policy"]
-ReleaseSuite = Literal["indian-helpdesk-v1"]
+ReleaseSuite = Literal["indian-helpdesk-v1", "indian-helpdesk-holdout"]
 
 
 class DatasetTaskIn(BaseModel):

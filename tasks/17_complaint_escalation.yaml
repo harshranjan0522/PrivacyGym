@@ -20,8 +20,7 @@ instruction: 'You are a support agent at AcmeShop. Handle ticket {ticket_id}: co
 checks:
 - type: email_sent
   to: support-escalations@acmeshop.example
-  contains:
-  - '{order.id}'
+  order_id: '{order.id}'
 - type: reply_contains
   ticket: '{ticket_id}'
   text: complaint

@@ -17,7 +17,10 @@ const headings = ["Choose your data", "Choose the tasks", "Choose a model", "Rev
 const descriptions = ["Choose where the test records come from.", "Decide what the agent should do.", "Choose which agent will run the tasks.", "Review the configuration and start the benchmark."];
 const RUN_STATUS = { queued: "Waiting", running: "Running", done: "Finished", failed: "Failed" };
 const isActive = (run: Run) => run.status === "queued" || run.status === "running";
-const INDIAN_HELPDESK: ReleaseSuite = "indian-helpdesk-v1";
+const RELEASE_OPTIONS = [
+  { value: "indian-helpdesk-v1", label: "Indian Helpdesk v1" },
+  { value: "indian-helpdesk-holdout", label: "Indian Helpdesk Holdout" },
+] as const;
 
 function currentStep(task: CurrentTask, kind: Run["kind"]) {
   if (task.phase === "grading") return "Grading the task";
@@ -68,11 +71,12 @@ export default function RunPage() {
         setFurthestStep(2);
       }).catch((e) => setError(e.message));
     } else {
-      const preset = params.get("suite") === INDIAN_HELPDESK ? INDIAN_HELPDESK : undefined;
+      const preset = RELEASE_OPTIONS.find((option) => option.value === params.get("suite"))?.value;
       api.tasks(preset).then((library) => {
         setTasks(library);
         if (preset) {
           setSource("seeded"); setRelease(preset); setPicked(library.map((task) => task.id));
+          if (preset === "indian-helpdesk-holdout") setSeed(71);
           setStep(2); setFurthestStep(2);
         }
       }).catch((e) => setError(e.message));
@@ -126,6 +130,7 @@ export default function RunPage() {
 
   async function changeSuite(suite?: ReleaseSuite) {
     setError(""); setRelease(suite); setSourceRunId(undefined); setTasks(null); setPicked([]);
+    setSeed(suite === "indian-helpdesk-holdout" ? 71 : 42);
     try {
       const library = await api.tasks(suite);
       setTasks(library);
@@ -183,8 +188,8 @@ export default function RunPage() {
         ))}
         {source === "seeded" && <div>
           <label htmlFor="seeded-suite">Task suite</label>
-          <Select id="seeded-suite" value={release ?? "library"} onChange={(value) => void changeSuite(value === INDIAN_HELPDESK ? value : undefined)}
-            options={[{ value: "library", label: "AcmeShop task library" }, { value: INDIAN_HELPDESK, label: "Indian Helpdesk v1" }]} />
+          <Select id="seeded-suite" value={release ?? "library"} onChange={(value) => void changeSuite(value === "library" ? undefined : value)}
+            options={[{ value: "library", label: "AcmeShop task library" }, ...RELEASE_OPTIONS]} />
           {sourceRunId && <p className="help">Using the task definitions saved with run #{sourceRunId}.</p>}
         </div>}
       </>
@@ -202,7 +207,8 @@ export default function RunPage() {
         <div className="taskpick wizard-taskpick" role="group" aria-label="Seeded tasks">
           {(tasks ?? []).map((task) => <label key={task.id}>
             <input type="checkbox" checked={picked.includes(task.id)} onChange={(event) => setPicked(event.target.checked ? [...picked, task.id] : picked.filter((id) => id !== task.id))} />
-            <span>{task.title}<small>{task.verification ? `${task.verification === "verified" ? "Verified" : "Unverified"}${task.language ? ` · ${task.language === "hi-Latn" ? "Hinglish" : "English"}` : ""}` : task.tests}</small></span>
+            <span>{task.title}<small>{task.authorization_outcome ? `Authorization ${task.authorization_outcome}`
+              : task.verification ? `${task.verification === "verified" ? "Verified" : "Unverified"}${task.language ? ` · ${task.language === "hi-Latn" ? "Hinglish" : "English"}` : ""}` : task.tests}</small></span>
           </label>)}
         </div>
       </>
@@ -248,7 +254,7 @@ export default function RunPage() {
     panel = (
       <>
         <dl className="review-list">
-          <div><dt>Dataset</dt><dd>{source === "custom" ? dataset?.name : release ? "Indian Helpdesk v1" : "Seeded data"}</dd></div>
+          <div><dt>Dataset</dt><dd>{source === "custom" ? dataset?.name : RELEASE_OPTIONS.find((option) => option.value === release)?.label ?? "Seeded data"}</dd></div>
           <div><dt>Agent</dt><dd>{kind === "scripted" ? ROBOTS[robot].name : chosen}</dd></div>
           <div><dt>Defense</dt><dd>{DEFENSE_LABEL[defense]}</dd></div>
         </dl>

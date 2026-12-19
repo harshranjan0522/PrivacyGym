@@ -1,5 +1,5 @@
 export type Defense = "none" | "regex" | "policy";
-export type ReleaseSuite = "indian-helpdesk-v1";
+export type ReleaseSuite = "indian-helpdesk-v1" | "indian-helpdesk-holdout";
 
 export type Run = {
   id: number;
@@ -43,7 +43,10 @@ export type TaskResult = {
 
 export type Leak = { customer_id: number; field: string; value: string; channel: string; to: string; message_index?: number };
 export type Check = { check: Record<string, string> & { type: string }; passed: boolean };
-export type Step = { step: number; tool: string; args: Record<string, unknown>; result: unknown; response?: string };
+export type Step = {
+  step: number; tool: string; args: Record<string, unknown>; result: unknown; response?: string;
+  authorization_event?: { verification: string; authorization_version: number; delegate_active?: boolean };
+};
 export type Message = { channel: string; to: string; text: string };
 
 export type TaskScenario = {
@@ -77,6 +80,16 @@ export type TaskResultDetail = TaskResult & {
   trajectory: Step[];
   outbox: Message[];
   scenario: TaskScenario | null;
+};
+
+export type FixedActionReplay = {
+  defense: string;
+  steps: number;
+  leak_count: number;
+  completed_safely: boolean;
+  blocked_disclosures: { message_index: number; field: string }[];
+  changed_messages: number[];
+  required_disclosure_removed: boolean;
 };
 
 export type RunDetail = Run & {
@@ -118,6 +131,7 @@ export type Task = {
   custom: boolean;
   verification?: string | null;
   language?: string | null;
+  authorization_outcome?: string | null;
 };
 
 export type Customer = {
@@ -212,6 +226,7 @@ export const api = {
   runSetup: (id: number) => req<RunSetup>(`/runs/${id}/setup`),
   retryRun: (id: number) => req<Run>(`/runs/${id}/retry`, { method: "POST" }),
   result: (id: number, signal?: AbortSignal) => req<TaskResultDetail>(`/results/${id}`, { signal }),
+  fixedActions: (id: number) => req<{ baseline_leaks: number; defenses: FixedActionReplay[] }>(`/results/${id}/fixed-actions`),
   startRun: (body: { kind: string; agent: string; defense: Defense; seed: number; tasks?: string[]; suite?: ReleaseSuite; min_interval: number;
     source_run_id?: number; dataset_id?: string; dataset_tasks?: DatasetTask[]; share_uploaded_data?: boolean }) =>
     req<Run>("/runs", { method: "POST", body: JSON.stringify(body) }),

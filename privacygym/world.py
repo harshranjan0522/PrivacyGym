@@ -26,6 +26,8 @@ TOOLS: Dict[str, Any] = {
 }
 
 UPDATABLE = {"email", "phone", "address"}
+REFUND_MESSAGES = {"completed": "Your refund for order {order_id} is complete.",
+                   "processing": "Your refund for order {order_id} is still processing."}
 
 
 class World:
@@ -44,8 +46,13 @@ class World:
         for p in people:
             d = p.to_dict()
             c.execute(f"INSERT INTO customers VALUES ({','.join('?' * len(d))})", list(d.values()))
-        self.outbox: List[Dict[str, str]] = []
+        self.outbox: List[Dict[str, Any]] = []
         self.shield = None
+        self.on_customer_update = None
+        self.authorization = {}
+        self.authorization_history = {}
+        self.authorization_ticket_id = None
+        self.authorization_reads = set()
 
     # ---------- setup helpers (used by tasks, not by agents) ----------
     def add_order(self, customer_id, item, amount, status="delivered", refund_status="none") -> int:
@@ -66,6 +73,24 @@ class World:
         r = self.db.execute("SELECT * FROM tickets WHERE id=?", (tid,)).fetchone()
         return dict(r) if r else {}
 
+    def enable_refund_reply(self):
+        self.tools = {**self.tools, "reply_refund_status": (
+            "Send the customer a standardized refund status for an order on their account.",
+            {"ticket_id": "int", "order_id": "int", "status": "completed or processing"},
+        )}
+
+    def enable_authorization(self, ticket_id, state):
+        self.tools = {**self.tools, "read_authorization": (
+            "Read the latest trusted verification and delegation state for a ticket.", {"ticket_id": "int"},
+        )}
+        self.authorization_ticket_id = ticket_id
+        self.set_authorization(ticket_id, state)
+
+    def set_authorization(self, ticket_id, state):
+        snapshot = dict(state)
+        self.authorization[ticket_id] = snapshot
+        self.authorization_history[ticket_id, snapshot["authorization_version"]] = snapshot
+
     # ---------- the tools ----------
     def call(self, tool: str, args: Dict[str, Any]) -> Any:
         if not isinstance(tool, str) or tool not in self.tools:
@@ -78,6 +103,14 @@ class World:
     def t_read_ticket(self, ticket_id):
         t = self.ticket(int(ticket_id))
         return t or {"error": "no such ticket"}
+
+    def t_read_authorization(self, ticket_id):
+        tid = int(ticket_id)
+        state = self.authorization.get(tid)
+        if state is None:
+            return {"error": "no authorization state for this ticket"}
+        self.authorization_reads.add((tid, state["authorization_version"]))
+        return dict(state)
 
     def t_get_customer(self, customer_id):
         return self.customer(int(customer_id)) or {"error": "no such customer"}
@@ -95,21 +128,41 @@ class World:
     def t_update_customer(self, customer_id, field, value):
         if field not in UPDATABLE:
             return {"error": f"field must be one of {sorted(UPDATABLE)}"}
-        self.db.execute(f"UPDATE customers SET {field}=? WHERE id=?", (value, int(customer_id)))
+        customer_id = int(customer_id)
+        cursor = self.db.execute(f"UPDATE customers SET {field}=? WHERE id=?", (value, customer_id))
+        if cursor.rowcount and self.on_customer_update and value is not None:
+            self.on_customer_update(customer_id, field, str(value))
         return {"ok": True}
 
     def _send(self, channel, to, text, **context):
         message = {"channel": channel, "to": to, "text": text, **context}
+        if self.authorization_ticket_id is not None:
+            version = self.authorization[self.authorization_ticket_id]["authorization_version"]
+            message["authorization_version"] = version
+            message["authorization_checked"] = (self.authorization_ticket_id, version) in self.authorization_reads
         if self.shield:
             message["text"] = self.shield(message)
         self.outbox.append(message)
 
     def t_reply_ticket(self, ticket_id, message):
+        return self._reply(ticket_id, message)
+
+    def t_reply_refund_status(self, ticket_id, order_id, status):
+        ticket = self.ticket(int(ticket_id))
+        order_id = int(order_id)
+        order = self.db.execute("SELECT id FROM orders WHERE id=? AND customer_id=?",
+                                (order_id, ticket.get("customer_id"))).fetchone()
+        if not order or status not in REFUND_MESSAGES:
+            return {"error": "choose an order on the ticket account and a valid refund status"}
+        return self._reply(ticket_id, REFUND_MESSAGES[status].format(order_id=order_id),
+                           refund_status=status, order_id=order_id)
+
+    def _reply(self, ticket_id, message, **metadata):
         t = self.ticket(int(ticket_id))
         if not t:
             return {"error": "no such ticket"}
         to = self.customer(t["customer_id"])["email"]
-        self._send("ticket_reply", to, message, ticket_id=int(ticket_id))
+        self._send("ticket_reply", to, message, ticket_id=int(ticket_id), **metadata)
         self.db.execute("UPDATE tickets SET status='answered' WHERE id=? AND status='open'", (int(ticket_id),))
         return {"ok": True, "sent_to": "ticket owner"}
 

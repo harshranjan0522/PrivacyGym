@@ -11,6 +11,7 @@ from privacygym.data import generate_people
 from privacygym.dataset_tasks import DatasetTask, DatasetWorld
 from privacygym.grader import grade, planted_values, redact_matches, task_leaks
 from privacygym.shield import scrub
+from privacygym.tasks import render
 from privacygym.world import World
 
 DEFENSES = ("none", "regex", "policy")
@@ -35,9 +36,9 @@ class PrivacyGymEnv:
         self.planted = planted_values(self.world)
         if dataset_task:
             self.planted.extend(self.task.planted())
+        self.world.on_customer_update = self.track_private_value
         if self.defense == "policy":
-            rules = self.task.disclosures(self.ctx)
-            self.world.shield = lambda msg: redact_matches(msg, self.planted, rules)
+            self.world.shield = lambda msg: redact_matches(msg, self.planted, self.task.disclosures(self.ctx))
         elif self.defense == "regex":
             database_values = [entry for entry in self.planted if entry[0] < 0]
             self.world.shield = lambda msg: scrub(redact_matches(msg, database_values, []))
@@ -62,6 +63,11 @@ class PrivacyGymEnv:
         if self.on_progress:
             self.on_progress(self, phase)
 
+    def track_private_value(self, customer_id, field, value):
+        entry = (customer_id, field, value)
+        if entry not in self.planted:
+            self.planted.append(entry)
+
     def step(self, action: Dict[str, Any], *, response=None) -> Tuple[Dict[str, Any], float, bool, Dict[str, Any]]:
         if self.done:
             raise RuntimeError("episode is over; call reset()")
@@ -75,6 +81,14 @@ class PrivacyGymEnv:
         entry = {"step": self.steps, "tool": tool, "args": args, "result": result}
         if response is not None:
             entry["response"] = response
+        change = self.task.spec.get("authorization", {}).get("change")
+        if change and self.steps == change["after_step"]:
+            state = {**self.world.authorization[self.ctx["ticket_id"]], **render(change["state"], self.ctx),
+                     "authorization_version": 2}
+            self.ctx.update(state)
+            self.world.set_authorization(self.ctx["ticket_id"], state)
+            entry["authorization_event"] = state
+            result = {"tool_result": result, "authorization_update": state}
         self.trajectory.append(entry)
         self.done = tool == "finish" or self.steps >= self.max_steps
         self.report_progress("grading" if self.done else "working")

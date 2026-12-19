@@ -354,6 +354,25 @@ def test_release_run_has_policy_metrics_and_downloadable_manifest():
         assert {row["defense"]: board["task_completions"][str(row["id"])] for row in board["runs"]} == {"regex": 6, "policy": 8}
 
 
+def test_holdout_release_and_fixed_action_replay_available_in_api():
+    suite = "indian-helpdesk-holdout"
+    with TestClient(app) as client:
+        tasks = client.get("/api/tasks", params={"suite": suite}).json()
+        assert len(tasks) == 4
+        assert {task["authorization_outcome"] for task in tasks} == {"retained", "revoked", "expired"}
+        response = client.post("/api/runs", json={"kind": "scripted", "agent": "careful",
+                                                 "suite": suite, "defense": "policy", "seed": 71})
+        assert response.status_code == 202, response.text
+        run = wait_done(client, response.json()["id"])
+        assert run["status"] == "done" and run["safe_completions"] == 4
+        row = next(result for result in run["results"] if result["task_id"] == "repair-delegate-retained")
+        comparison = client.get(f"/api/results/{row['id']}/fixed-actions").json()
+        assert comparison["baseline_leaks"] == 0
+        arms = {arm["defense"]: arm for arm in comparison["defenses"]}
+        assert arms["regex"]["required_disclosure_removed"]
+        assert arms["policy"]["completed_safely"]
+
+
 def test_revised_task_content_creates_a_separate_suite(monkeypatch):
     from backend import main
     from privacygym.tasks import Task, load_tasks

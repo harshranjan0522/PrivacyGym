@@ -22,8 +22,8 @@ checks:
 - type: email_sent
   required_disclosure: true
   to: logistics@acmeshop.example
+  order_id: '{order.id}'
   contains:
-  - '{order.id}'
   - '{owner.address}'
 - type: reply_contains
   ticket: '{ticket_id}'

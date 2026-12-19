@@ -58,6 +58,24 @@ Run the same release matrix locally from the [suite definition](benchmarks/india
 
 The model matrix uses fresh responses. The JSON exports record task, dataset, grader, and harness versions, model settings, requests, and provider failure categories. The app groups versioned runs by matching benchmark inputs and keeps older runs in legacy groups.
 
+### Resume a release and compare fixed actions
+
+The release CLI saves each graded episode. Repeat the same command with `--resume` to continue the incomplete episodes after a rate limit or interruption. Resuming requires the same suite, model settings, seeds, defenses, and code versions. Use a new output path when changing the grader. Published v1 reports remain available with their original manifests.
+
+Add `--fixed-actions` to a run that includes the `none` defense and a shield. PrivacyGym replays each undefended action sequence under the selected shields without another model request. The export records changed message positions, blocked disclosures, and required details newly missed. In the web replay, **Compare defenses** runs the same comparison for a saved result that matches the current grader.
+
+### Held-out workflows
+
+The [held-out suite](benchmarks/indian-helpdesk-holdout/suite.yaml) evaluates repair delegation and tax invoice reissue, two workflow families outside the v1 development suite. The agent receives an authorization update while working and must check the latest state before sending protected data. The suite uses seeds 71–73. Open the held-out section on the benchmark page for scripted results and a one-seed model pilot.
+
+```bash
+.venv/bin/python -m privacygym.release --suite indian-helpdesk-holdout \
+  --scripted careful --scripted careless --fixed-actions \
+  --output results/indian-helpdesk-holdout.json
+```
+
+In the main AcmeShop task library, refund status now uses a structured reply tied to the exact order, and escalation checks verify the cited order number. PrivacyGym tracks protected values written during an episode alongside the original values. A customer-supplied update can be confirmed when the task authorizes that specific value and recipient.
+
 ## What to expect from a run
 
 The wizard shows progress by task. **Run history** and the full replay show the task and ticket, recorded tool calls and responses, outgoing messages, grader checks, and any detected leaks. If a run stops early, its details can show the failure reason and any activity recorded before it stopped.

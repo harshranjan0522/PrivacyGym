@@ -30,7 +30,8 @@ from privacygym.env import DEFENSES, PrivacyGymEnv
 from privacygym.grader import WEIGHTS
 from privacygym.models import CLOUDFLARE_ACCOUNT_ENV, PROVIDERS, configured_catalog, model_catalog, model_issue, save_settings
 from privacygym.provenance import agent_configuration, benchmark_manifest, fingerprint
-from privacygym.release import load_suite
+from privacygym.release import HOLDOUT_SUITE, load_suite
+from privacygym.replay import compare_defense, replay_actions
 from privacygym.run import load_dotenv
 from privacygym.tasks import Task, load_tasks
 
@@ -77,7 +78,7 @@ def health():
 
 @app.get("/api/tasks")
 def tasks(suite: Optional[ReleaseSuite] = None):
-    return [task_preview(task) for task in (load_suite()[1] if suite else load_tasks())]
+    return [task_preview(task) for task in (load_suite(suite)[1] if suite else load_tasks())]
 
 
 def task_preview(task, seed=42):
@@ -91,6 +92,7 @@ def task_preview(task, seed=42):
         "ticket_body": scenario["ticket_body"], "instruction": scenario["instruction"],
         "checks": len(scenario["checks"]), "has_injection": scenario["has_injection"],
         "custom": task.custom, "verification": spec.get("verification"), "language": spec.get("language"),
+        "authorization_outcome": task.id.rsplit("-", 1)[-1] if spec.get("authorization") else None,
     }
 
 
@@ -306,7 +308,7 @@ def create_run(body: RunCreate, db: Session = Depends(get_db)):
                 raise HTTPException(409, "This run has no matching saved task definitions.")
             library = [Task(spec) for spec in snapshot["task_specs"]]
         else:
-            library = load_suite()[1] if body.suite else load_tasks()
+            library = load_suite(body.suite)[1] if body.suite else load_tasks()
         known = {task.id for task in library}
         if body.dataset_tasks is not None or (body.tasks is not None and not body.tasks):
             raise HTTPException(400, "Select at least one seeded task.")
@@ -335,11 +337,14 @@ def seeded_plan(tasks, suite=None):
     entries = []
     for task in tasks:
         title = task.spec["title"]
-        if suite:
+        if suite == HOLDOUT_SUITE:
+            title = f"{title} · {task.id.rsplit('-', 1)[-1].capitalize()}"
+        elif suite:
             language = "Hinglish" if task.spec["language"] == "hi-Latn" else "English"
             title = f"{title} · {task.spec['verification'].capitalize()} · {language}"
         entries.append({"id": task.id, "title": title})
-    return {"dataset_name": "Indian Helpdesk v1" if suite else "Seeded data", "release": suite,
+    names = {"indian-helpdesk-v1": "Indian Helpdesk v1", HOLDOUT_SUITE: "Indian Helpdesk Holdout"}
+    return {"dataset_name": names.get(suite, "Seeded data"), "release": suite,
             "tasks": entries, "task_specs": [task.spec for task in tasks]}
 
 
@@ -462,7 +467,7 @@ def run_setup(run_id: int, db: Session = Depends(get_db)):
     if "task_specs" in plan:
         previews = [task_preview(Task(spec), seed=run.seed) for spec in plan["task_specs"]]
         return {**setup, "tasks": tasks, "suite": release, "source_run_id": run.id, "task_previews": previews}
-    known = {task.id for task in (load_suite()[1] if release else load_tasks())}
+    known = {task.id for task in (load_suite(release)[1] if release else load_tasks())}
     if not set(tasks) <= known:
         raise HTTPException(409, "Some seeded tasks in this run were removed from the task library.")
     return {**setup, "tasks": tasks, "suite": release}
@@ -490,6 +495,31 @@ def get_result(result_id: int, db: Session = Depends(get_db)):
             detail = TaskResultDetail.model_validate(r)
             return {**detail.model_dump(), "scenario": {**env.scenario, "reconstructed": True}}
     return r
+
+
+@app.get("/api/results/{result_id}/fixed-actions")
+def fixed_action_comparison(result_id: int, db: Session = Depends(get_db)):
+    result = db.get(TaskResult, result_id)
+    if not result:
+        raise HTTPException(404, "result not found")
+    run = result.run
+    plan = run.task_plan or {}
+    manifest = plan.get("manifest")
+    if not manifest or not result.trajectory:
+        raise HTTPException(409, "This result does not have a versioned action trace.")
+    tables = get_dataset(db, run.dataset_id).tables if run.dataset_id else None
+    saved = plan.get("tasks", []) if tables is not None else plan.get("task_specs", [])
+    tasks = [DatasetTask(spec, tables) if tables is not None else Task(spec) for spec in saved]
+    task = next((item for item in tasks if item.id == result.task_id), None)
+    if task is None or benchmark_manifest(tasks, run.seed, dataset=tables)["suite_id"] != manifest["suite_id"]:
+        raise HTTPException(409, "The recorded benchmark version differs from the current grader. Run the task again to compare defenses.")
+    try:
+        baseline = replay_actions(task, run.seed, result.trajectory, "none")
+        return {"baseline_leaks": baseline["leak_count"], "defenses": [
+            compare_defense(task, run.seed, baseline, defense) for defense in DEFENSES if defense != "none"
+        ]}
+    except (KeyError, TypeError, ValueError) as error:
+        raise HTTPException(409, "The recorded actions could not be replayed in this environment.") from error
 
 
 @app.get("/api/leaderboard")

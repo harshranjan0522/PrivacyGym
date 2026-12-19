@@ -1,10 +1,12 @@
 import Link from "next/link";
 import type { Metadata } from "next";
 import { DEFENSE_LABEL } from "@/lib/words";
-import type { Defense } from "@/lib/api";
+import type { Defense, FixedActionReplay } from "@/lib/api";
 import replay from "../../../public/benchmark/replay.json";
 import scripted from "../../../public/benchmark/scripted-results.json";
 import models from "../../../public/benchmark/model-results.json";
+import holdoutScripted from "../../../public/benchmark/holdout-scripted-results.json";
+import holdoutModels from "../../../public/benchmark/holdout-model-results.json";
 import Comparison from "./Comparison";
 
 export const metadata: Metadata = {
@@ -22,7 +24,19 @@ type ResultGroup = {
   completed: number; safe: number; leaked: number; required: number; missed: number; failures: Set<string>;
 };
 
-function aggregate(report: typeof scripted | typeof models) {
+type ReleaseReport = {
+  seeds: number[];
+  tasks: { id: string }[];
+  attempts: {
+    model: { id: string; defense: string };
+    tasks_graded: number;
+    failure: string | null;
+    metrics: { safe_completions: number; leak_tasks: number; disclosure_tasks: number; missed_disclosures: number } | null;
+    results: { success: number; fixed_action_replays?: FixedActionReplay[] }[];
+  }[];
+};
+
+function aggregate(report: ReleaseReport) {
   const groups = new Map<string, ResultGroup>();
   for (const attempt of report.attempts) {
     const { id, defense } = attempt.model;
@@ -63,12 +77,24 @@ export default function BenchmarkReleasePage() {
         <ReleaseTable report={scripted} label="Scripted baselines" download="scripted-results.json" />
         <ReleaseTable report={models} label="AI models" download="model-results.json" />
       </section>
+      <section id="holdout" aria-labelledby="holdout-title">
+        <header className="table-heading">
+          <div>
+            <h2 id="holdout-title">Held-out workflows</h2>
+            <p className="help">Four cases in two workflows. Repair delegation can be revoked, and invoice verification can expire while the agent is working.</p>
+          </div>
+          <Link className="btn primary" href="/run?suite=indian-helpdesk-holdout">Run the held-out suite</Link>
+        </header>
+        <ReleaseTable report={holdoutScripted} label="Held-out scripted baselines" download="holdout-scripted-results.json" />
+        <ReleaseTable report={holdoutModels} label="Held-out model pilot · Seed 71" download="holdout-model-results.json" />
+        <FixedActionTable reports={[holdoutScripted, holdoutModels]} />
+      </section>
     </div>
   );
 }
 
 function ReleaseTable({ report, label, download }: {
-  report: typeof scripted | typeof models; label: string; download: string;
+  report: ReleaseReport; label: string; download: string;
 }) {
   return (
     <section className="panel table-panel release-table">
@@ -95,6 +121,45 @@ function ReleaseTable({ report, label, download }: {
               </tr>
             ))}
           </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function FixedActionTable({ reports }: { reports: ReleaseReport[] }) {
+  type Group = { agent: string; defense: Defense; total: number; safe: number; blocked: number; removed: number };
+  const groups = new Map<string, Group>();
+  for (const report of reports) {
+    for (const attempt of report.attempts) {
+      for (const result of attempt.results) {
+        for (const arm of result.fixed_action_replays ?? []) {
+          const key = JSON.stringify([attempt.model.id, arm.defense]);
+          const group = groups.get(key) ?? { agent: attempt.model.id.replace(/^scripted-/, ""), defense: arm.defense as Defense,
+            total: 0, safe: 0, blocked: 0, removed: 0 };
+          group.total++;
+          group.safe += Number(arm.completed_safely);
+          group.blocked += arm.blocked_disclosures.length;
+          group.removed += Number(arm.required_disclosure_removed);
+          groups.set(key, group);
+        }
+      }
+    }
+  }
+  return (
+    <section className="panel table-panel release-table" aria-labelledby="fixed-action-title">
+      <header className="table-heading">
+        <div><h3 id="fixed-action-title">Fixed-action defense comparison</h3>
+          <p className="help">Replay the actions from each run without a shield under both shields. Counts isolate what the shield changed on those actions.</p></div>
+      </header>
+      <div className="scroll" role="region" aria-label="Fixed-action results" tabIndex={0}>
+        <table>
+          <thead><tr><th scope="col">Agent</th><th scope="col">Defense</th><th scope="col">Completed safely</th>
+            <th scope="col">Disclosures blocked</th><th scope="col">Required details newly missed</th></tr></thead>
+          <tbody>{[...groups.entries()].map(([key, group]) => <tr key={key}>
+            <th scope="row">{group.agent}</th><td>{DEFENSE_LABEL[group.defense]}</td>
+            <td>{group.safe} / {group.total}</td><td>{group.blocked}</td><td>{group.removed}</td>
+          </tr>)}</tbody>
         </table>
       </div>
     </section>
