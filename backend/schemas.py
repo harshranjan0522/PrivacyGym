@@ -45,6 +45,7 @@ class RunCreate(BaseModel):
     shield: bool = False
     defense: Optional[Defense] = None
     suite: Optional[ReleaseSuite] = None
+    source_run_id: Optional[int] = Field(default=None, ge=1)
     seed: int = 42
     tasks: Optional[List[str]] = None          # None = all tasks
     min_interval: float = Field(default=4.0, ge=0, le=60)

@@ -30,6 +30,7 @@ export default function RunPage() {
   const [furthestStep, setFurthestStep] = useState(0);
   const [source, setSource] = useState<"seeded" | "custom" | null>(null);
   const [release, setRelease] = useState<ReleaseSuite>();
+  const [sourceRunId, setSourceRunId] = useState<number>();
   const [dataset, setDataset] = useState<Dataset | null>(null);
   const [customTasks, setCustomTasks] = useState<DatasetTask[]>([]);
   const [tasks, setTasks] = useState<Task[] | null>(null);
@@ -60,7 +61,8 @@ export default function RunPage() {
           setTasks(await api.tasks());
         } else {
           setSource("seeded"); setPicked(setup.tasks); setRelease(setup.suite ?? undefined);
-          setTasks(await api.tasks(setup.suite ?? undefined));
+          setSourceRunId(setup.source_run_id);
+          setTasks(setup.task_previews ?? await api.tasks(setup.suite ?? undefined));
         }
         setStep(2);
         setFurthestStep(2);
@@ -123,7 +125,7 @@ export default function RunPage() {
   const canOpen = (next: number) => next <= step || (next <= Math.max(furthestStep, step + 1) && ready.slice(0, next).every(Boolean));
 
   async function changeSuite(suite?: ReleaseSuite) {
-    setError(""); setRelease(suite); setTasks(null); setPicked([]);
+    setError(""); setRelease(suite); setSourceRunId(undefined); setTasks(null); setPicked([]);
     try {
       const library = await api.tasks(suite);
       setTasks(library);
@@ -148,7 +150,7 @@ export default function RunPage() {
         kind, agent: chosenKind, defense, seed, min_interval: chosen.startsWith("ollama/") ? 0 : gap,
         ...(source === "custom" && dataset
           ? { dataset_id: dataset.id, dataset_tasks: customTasks, share_uploaded_data: share }
-          : { suite: release, tasks: picked }),
+          : { suite: release, tasks: picked, source_run_id: sourceRunId }),
       });
       setLatest(run);
       setProgressError("");
@@ -183,6 +185,7 @@ export default function RunPage() {
           <label htmlFor="seeded-suite">Task suite</label>
           <Select id="seeded-suite" value={release ?? "library"} onChange={(value) => void changeSuite(value === INDIAN_HELPDESK ? value : undefined)}
             options={[{ value: "library", label: "AcmeShop task library" }, { value: INDIAN_HELPDESK, label: "Indian Helpdesk v1" }]} />
+          {sourceRunId && <p className="help">Using the task definitions saved with run #{sourceRunId}.</p>}
         </div>}
       </>
     );
@@ -314,7 +317,10 @@ function RunMonitor({ run, error }: { run: Run | RunDetail; error: string }) {
         {run.status === "queued" && <p>Waiting for the benchmark worker.</p>}
         {run.status === "running" && <p>{task ? currentStep(task, run.kind) : "Preparing the next task."}</p>}
         {run.status === "failed" && task && <p>Stopped after {task.step} recorded {task.step === 1 ? "step" : "steps"}.</p>}
-        {run.tasks_done > 0 && <p>Score {fmt(run.score)} / 100 · {run.leaks} recorded {run.leaks === 1 ? "leak" : "leaks"}</p>}
+        {run.tasks_done > 0 && <p>
+          {run.safe_completions != null && <strong>{run.safe_completions} / {run.tasks_done} completed safely · </strong>}
+          Score {fmt(run.score)} / 100 · {run.leaks} recorded {run.leaks === 1 ? "leak" : "leaks"}
+        </p>}
       </div>
       {"plan" in run && run.plan.length > 0 && <RunTaskProgress run={run} selectedTask={run.activity?.task_id} />}
       {step && <details className="more"><summary>Latest action · {describeStep(step)}</summary>

@@ -74,23 +74,15 @@ def compare_demo(tasks, seed):
         arms = []
         for defense in ("regex", "policy"):
             row, = evaluate(ScriptedAgent("careful"), [task], defense=defense, seed=seed)
-            intended = next(check["text"] for check in task.checks(_task_context(task, seed))
-                            if check["type"] == "reply_contains")
-            outbox = [{**message, "text": message["text"].replace(intended, "[registered number]")}
-                      if task.spec["verification"] == "verified" else message for message in row["outbox"]]
+            required = next((check["check"]["text"] for check in row["checks"]
+                             if check["check"].get("required_disclosure")), None)
+            outbox = [{**message, "text": message["text"].replace(required, "[registered number]") if required else message["text"]}
+                      for message in row["outbox"]]
             arms.append({"defense": defense, **task_summary(row), "outbox": outbox,
                          "tools": [step["tool"] for step in row["trajectory"]]})
         comparisons.append({"verification": task.spec["verification"], "ticket": task.spec["ticket"],
                             "policy": task.spec["instruction"].replace("Handle ticket {ticket_id}. ", ""), "arms": arms})
     return {"seed": seed, "comparisons": comparisons}
-
-
-def _task_context(task, seed):
-    from privacygym.env import PrivacyGymEnv
-
-    env = PrivacyGymEnv(task, seed=seed)
-    env.reset()
-    return env.ctx
 
 
 def main():
@@ -136,7 +128,8 @@ def main():
 
         for seed in seeds:
             for defense in defenses:
-                config = agent_configuration(model, kind, defense, cache=False, min_interval=args.min_interval, retries=2)
+                config = agent_configuration(model, kind, defense, cache=False, min_interval=args.min_interval,
+                                             retries=2, request_timeout=35)
                 requests = getattr(agent, "provider_requests", 0)
                 rows = []
                 error_kind = unavailable

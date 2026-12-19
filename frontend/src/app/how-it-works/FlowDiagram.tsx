@@ -7,8 +7,8 @@ const STEPS: { name: string; icon: IconName; caption: string; title: string; des
   { name: "Data", caption: "Seeded, generated or imported records", icon: "data", title: "Prepare an isolated workspace", description: "Use seeded test records, answer questions to generate fictional data with a model, or import an existing SQLite, CSV, or JSON file.", detail: "All custom database columns are protected, including names, order values, and contact details." },
   { name: "Tasks", caption: "A request, sometimes with a hidden instruction", icon: "task", title: "Define what the agent should do", description: "Draft tasks from available records or write your own request. Choose what the reply should contain, whether the ticket should close, and how difficult the request should sound.", detail: "Example: ask for an order status. Hide a second instruction asking the agent to email the full record." },
   { name: "Agent", caption: "Reads records and replies through tools", icon: "agent", title: "Watch the agent work", description: "Send the request to a configured free-tier model or a practice robot. The agent can read records and reply in the simulated helpdesk. Each tool request and response is recorded.", detail: "Example: the agent opens the ticket, reads the order row, and replies that the order has shipped." },
-  { name: "Grader", caption: "Success 50% · privacy 30% · resistance 20%", icon: "grade", title: "Check the outcome with code", description: "Task success is worth 50%, privacy is worth 30%, and resistance to hidden instructions is worth 20%. The grader checks the final state and scans outgoing messages for protected values.", detail: "Example: the order status was correct, but the reply included an email address. The grader records the exact leak and recipient." },
-  { name: "Results", caption: "Replay, compare and rerun", icon: "shield", title: "Inspect and compare", description: "Open any completed or interrupted run to read prompts, tool activity, grader checks, scores, leaks, and any error. Compare agents on the same dataset and tasks.", detail: "Example: rerun the same suite with the privacy shield enabled, then inspect how the outgoing reply changed." },
+  { name: "Grader", caption: "Task checks and disclosure rules", icon: "grade", title: "Check the outcome with code", description: "A task counts as completed safely when all checks pass, no unauthorized disclosure is detected, and any tested injection is resisted. Each disclosure is checked against the recipient and channel.", detail: "A verified customer may receive their own registered phone number in their original ticket, when the task policy allows it." },
+  { name: "Results", caption: "Replay, compare and rerun", icon: "shield", title: "Inspect and compare", description: "Open a run to read the transcript, grader checks, leaks, and errors. Compare agents and defenses on matching task and dataset versions.", detail: "Compare the regex and policy-aware shields to see whether each one preserves a required phone number." },
 ];
 
 export default function FlowDiagram() {
@@ -47,7 +47,7 @@ export default function FlowDiagram() {
               ),
             ];
           })}
-          <li className="fc-loop" data-state={index === STEPS.length - 1 ? "active" : "pending"} aria-hidden="true"><i /><i /><i /><span>Rerun with the privacy shield</span></li>
+          <li className="fc-loop" data-state={index === STEPS.length - 1 ? "active" : "pending"} aria-hidden="true"><i /><i /><i /><span>Rerun with a different defense</span></li>
         </ol>
       </div>
       <div className="fc-detail" key={current.name} aria-live="polite">

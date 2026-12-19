@@ -97,7 +97,7 @@ For a hosted model, open [Models](http://localhost:3000/providers), choose **Con
 
 For Ollama, start it locally and run `ollama pull qwen2.5:7b`. Then select the model in the wizard, or run `pnpm bench --model ollama/qwen2.5:7b --defense policy --detail`. To use a different model from the terminal, pass its full ID with `--model`.
 
-The recorded Indian Helpdesk v1 model runs include **Gemini 3.5 Flash-Lite** and **NVIDIA Nemotron 3.5 Lightning 30B A3B**. The export records coverage per run, including attempts interrupted by provider limits. [Model results](frontend/public/benchmark/model-results.json) · [Scripted baseline results](frontend/public/benchmark/scripted-results.json)
+The recorded Indian Helpdesk v1 model runs include **Gemini 3.5 Flash-Lite**, **NVIDIA Nemotron 3.5 Lightning 30B A3B**, and **Cloudflare Llama 3.3 70B Instruct**. The export records coverage per run, including attempts interrupted by provider limits. [Model results](frontend/public/benchmark/model-results.json) · [Scripted baseline results](frontend/public/benchmark/scripted-results.json)
 
 ## Use your own data
 

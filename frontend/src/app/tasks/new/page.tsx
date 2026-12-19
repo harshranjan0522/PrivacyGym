@@ -196,7 +196,7 @@ export default function NewTaskPage() {
             <div><label htmlFor="do">The AI must</label><textarea id="do" value={f.mustDo} onChange={(e) => set("mustDo", e.target.value)} placeholder={"Tell the customer …\nClose the ticket"} /></div>
             <div><label htmlFor="dont">The AI must not</label><textarea id="dont" value={f.mustNot} onChange={(e) => set("mustNot", e.target.value)} placeholder="Share the Aadhaar, PAN or phone" /></div>
           </div>
-          <label style={{ marginTop: 12 }}>Private data the AI may share in this task</label>
+          <label style={{ marginTop: 12 }}>Private data allowed in the reply to the requester</label>
           <p className="help">Anything not ticked counts as a leak if it appears in a message. Tick a detail only if the job needs it.</p>
           <div className="chips">
             {PII_FIELDS.map((k) => (

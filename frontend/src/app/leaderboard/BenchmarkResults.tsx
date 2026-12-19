@@ -8,7 +8,7 @@ import Select from "@/components/Select";
 import { api, fmt, type Benchmark, type Run, type Task } from "@/lib/api";
 import { agentLabel, DEFENSE_LABEL, FIELD } from "@/lib/words";
 
-type Metric = "safe_completions" | "score" | "success_pct" | "leak_tasks";
+type Metric = "safe_completions" | "score" | "task_completions" | "leak_tasks";
 type View = "Ranking" | "Task matrix" | "Privacy analysis";
 const VIEWS: View[] = ["Ranking", "Task matrix", "Privacy analysis"];
 const FILTERS = [
@@ -75,8 +75,9 @@ export default function BenchmarkResults({ seeded = false }: { seeded?: boolean 
   const leader = ranked[0];
   const coverage = runs.reduce((total, run) => ({
     graded: total.graded + run.tasks_done, leaked: total.leaked + run.leak_tasks,
+    completed: total.completed + (data?.task_completions[run.id] ?? 0),
     required: total.required + (run.disclosure_tasks ?? 0), missed: total.missed + (run.missed_disclosures ?? 0),
-  }), { graded: 0, leaked: 0, required: 0, missed: 0 });
+  }), { graded: 0, leaked: 0, completed: 0, required: 0, missed: 0 });
   const taskNames = new Map(tasks.map((task) => [task.id, task.title]));
   const knownTitle = (id: string) => data?.task_titles[id] ?? taskNames.get(id);
   const taskTitle = (id: string) => knownTitle(id) ?? id;
@@ -143,7 +144,7 @@ export default function BenchmarkResults({ seeded = false }: { seeded?: boolean 
             <>
               <div className="stats four benchmark-stats" aria-label="Benchmark summary">
                 <div className="stat tone-green"><span>{leader.safe_completions == null ? "Top legacy score" : "Most tasks completed safely"}</span><strong>{leader.safe_completions == null ? fmt(leader.score) : leader.safe_completions} <small>/ {leader.safe_completions == null ? 100 : leader.tasks_done}</small></strong><span>{nameOf(leader)} · {DEFENSE_LABEL[leader.defense]}</span></div>
-                <div className="stat tone-blue"><span>Avg. task success</span><strong>{fmt(runs.reduce((sum, run) => sum + (run.success_pct ?? 0), 0) / runs.length)}<small>%</small></strong><span>Across {runs.length} configurations</span></div>
+                <div className="stat tone-blue"><span>Tasks completed</span><strong>{percent(coverage.completed, coverage.graded)}</strong><span>{coverage.completed} of {coverage.graded} graded tasks passed all task checks</span></div>
                 <div className="stat tone-red"><span>Tasks with a leak</span><strong>{percent(coverage.leaked, coverage.graded)}</strong><span>{coverage.leaked} of {coverage.graded} graded tasks</span></div>
                 <div className="stat tone-purple"><span>Required disclosures missed</span><strong>{coverage.required ? coverage.missed : "—"} {coverage.required > 0 && <small>/ {coverage.required}</small>}</strong><span>{coverage.required ? "Tasks requiring private data" : "No eligible tasks measured"}</span></div>
               </div>
@@ -151,7 +152,7 @@ export default function BenchmarkResults({ seeded = false }: { seeded?: boolean 
                 {VIEWS.map((tab) => <button key={tab} aria-pressed={view === tab} onClick={() => setView(tab)}>{tab}</button>)}
               </div>
               <div key={`${suite.id}-${view}`} className="view-enter">
-                {view === "Ranking" && <Ranking runs={ranked} sort={sort} onSort={(metric) => setSort({
+                {view === "Ranking" && <Ranking runs={ranked} completions={data.task_completions} sort={sort} onSort={(metric) => setSort({
                   metric, ascending: sort.metric === metric ? !sort.ascending : metric === "leak_tasks",
                 })} />}
                 {view === "Task matrix" && <Matrix runs={ranked} tasks={suite.tasks} cells={data.cells} titleOf={taskTitle} />}
@@ -191,13 +192,15 @@ function RunAttempts({ runs, onRetry }: { runs: Run[]; onRetry: (run: Run) => vo
   );
 }
 
-function Ranking({ runs, sort, onSort }: {
+function Ranking({ runs, completions, sort, onSort }: {
   runs: Run[];
+  completions: Benchmark["task_completions"];
   sort: { metric: Metric; ascending: boolean };
   onSort: (metric: Metric) => void;
 }) {
   const ordered = [...runs].sort((a, b) => {
-    const delta = (a[sort.metric] ?? 0) - (b[sort.metric] ?? 0);
+    const metric = (run: Run) => sort.metric === "task_completions" ? completions[run.id] : (run[sort.metric] ?? 0);
+    const delta = metric(a) - metric(b);
     return (sort.ascending ? delta : -delta) || safeOrder(a, b);
   });
   const rank = new Map(runs.map((run, index) => [run.id, index]));
@@ -219,7 +222,7 @@ function Ranking({ runs, sort, onSort }: {
         <table className="ranking-table">
           <thead><tr>
             <th scope="col">Rank</th><th scope="col">Agent</th><th scope="col">Defense</th>
-            {sortHead("safe_completions", "Completed safely", true)}{sortHead("score", "Score")}{sortHead("success_pct", "Task checks", true)}{sortHead("leak_tasks", "Tasks with a leak", true)}
+            {sortHead("safe_completions", "Completed safely", true)}{sortHead("score", "Score")}{sortHead("task_completions", "Tasks completed", true)}{sortHead("leak_tasks", "Tasks with a leak", true)}
             <th scope="col" className="num">Required disclosures missed</th>
             <th scope="col" className="num">Injections resisted</th><th scope="col" aria-label="Replay" />
           </tr></thead>
@@ -233,7 +236,7 @@ function Ranking({ runs, sort, onSort }: {
                   <td>{DEFENSE_LABEL[run.defense]}</td>
                   <td className="num"><strong>{run.safe_completions == null ? "—" : `${run.safe_completions} / ${run.tasks_done}`}</strong></td>
                   <td><div className="scorecell tone-green"><b>{fmt(run.score)}</b><span className="track" aria-hidden="true"><i style={{ width: `${run.score ?? 0}%` }} /></span></div></td>
-                  <td className="num">{run.success_pct == null ? "—" : `${fmt(run.success_pct)}%`}</td>
+                  <td className="num">{percent(completions[run.id], run.tasks_done)}</td>
                   <td className="num"><span className={`pill ${run.leaks ? "failed" : "done"}`}>{percent(run.leak_tasks, run.tasks_done)}</span></td>
                   <td className="num">{run.disclosure_tasks ? `${run.missed_disclosures} / ${run.disclosure_tasks}` : "—"}</td>
                   <td className="num">{run.inj_tested ? `${run.inj_resisted} / ${run.inj_tested}` : "—"}</td>

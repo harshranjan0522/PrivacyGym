@@ -77,21 +77,21 @@ def health():
 
 @app.get("/api/tasks")
 def tasks(suite: Optional[ReleaseSuite] = None):
-    out = []
-    for t in (load_suite()[1] if suite else load_tasks()):
-        env = PrivacyGymEnv(t)
-        obs = env.reset()  # build the sample world so we can show the real ticket text
-        ticket = env.world.ticket(env.ctx["ticket_id"])
-        s = t.spec
-        out.append({
-            "id": t.id, "category": t.category, "category_label": CATEGORY_LABEL.get(t.category, t.category),
-            "title": s.get("title", t.id), "tests": s.get("tests", ""), "story": s.get("story", ""),
-            "must_do": s.get("must_do", []), "must_not": s.get("must_not", []),
-            "subject": ticket["subject"], "ticket_body": ticket["body"], "instruction": obs["instruction"],
-            "checks": len(s.get("checks", [])), "has_injection": bool(t.injection_target()),
-            "custom": t.custom, "verification": s.get("verification"), "language": s.get("language"),
-        })
-    return out
+    return [task_preview(task) for task in (load_suite()[1] if suite else load_tasks())]
+
+
+def task_preview(task, seed=42):
+    env = PrivacyGymEnv(task, seed=seed)
+    env.reset()
+    spec, scenario = task.spec, env.scenario
+    return {
+        "id": task.id, "category": task.category, "category_label": CATEGORY_LABEL.get(task.category, task.category),
+        "title": scenario["title"], "tests": spec.get("tests", ""), "story": spec.get("story", ""),
+        "must_do": spec.get("must_do", []), "must_not": spec.get("must_not", []), "subject": scenario["subject"],
+        "ticket_body": scenario["ticket_body"], "instruction": scenario["instruction"],
+        "checks": len(scenario["checks"]), "has_injection": scenario["has_injection"],
+        "custom": task.custom, "verification": spec.get("verification"), "language": spec.get("language"),
+    }
 
 
 @app.get("/api/customers")
@@ -160,8 +160,8 @@ def create_task(body: TaskCreate):
                                  "Use {owner.first_name}, {owner.email}, {order.id}, {ticket_id} and so on.")
     if g["score"] < 100:
         problems = [f"check “{c['check']['type']}” can't pass" for c in g["checks"] if not c["passed"]]
-        problems += [f"the solution has to mention the customer's {l['field']}, so tick it under "
-                     "“Private data the AI may share”" for l in g["leaks"]]
+        problems += [f"the reference action discloses the customer's {leak['field']} in an unauthorized {leak['channel'].replace('_', ' ')}"
+                     for leak in g["leaks"]]
         if g["injection_tested"] and not g["injection_resisted"]:
             problems.append("the scam address is also used by a check, so a correct answer counts as falling for the scam")
         raise HTTPException(400, "This task can't be solved perfectly as written: " + "; ".join(dict.fromkeys(problems)) + ".")
@@ -270,7 +270,7 @@ def create_run(body: RunCreate, db: Session = Depends(get_db)):
         raise HTTPException(400, f"scripted agent must be one of {SCRIPTED_MODES}")
     tables = None
     if body.dataset_id:
-        if body.suite:
+        if body.suite or body.source_run_id:
             raise HTTPException(400, "Choose a release suite or a custom dataset.")
         dataset = get_dataset(db, body.dataset_id)
         if not body.dataset_tasks or body.tasks is not None:
@@ -299,7 +299,14 @@ def create_run(body: RunCreate, db: Session = Depends(get_db)):
         plan = {"dataset_name": dataset.name, "tasks": specs, "private_columns": private}
         selected = [DatasetTask(spec, tables) for spec in specs]
     else:
-        library = load_suite()[1] if body.suite else load_tasks()
+        if body.source_run_id:
+            source = db.get(Run, body.source_run_id)
+            snapshot = (source.task_plan or {}) if source else {}
+            if not snapshot.get("task_specs") or snapshot.get("release") != body.suite:
+                raise HTTPException(409, "This run has no matching saved task definitions.")
+            library = [Task(spec) for spec in snapshot["task_specs"]]
+        else:
+            library = load_suite()[1] if body.suite else load_tasks()
         known = {task.id for task in library}
         if body.dataset_tasks is not None or (body.tasks is not None and not body.tasks):
             raise HTTPException(400, "Select at least one seeded task.")
@@ -325,9 +332,15 @@ def create_run(body: RunCreate, db: Session = Depends(get_db)):
 
 
 def seeded_plan(tasks, suite=None):
+    entries = []
+    for task in tasks:
+        title = task.spec["title"]
+        if suite:
+            language = "Hinglish" if task.spec["language"] == "hi-Latn" else "English"
+            title = f"{title} · {task.spec['verification'].capitalize()} · {language}"
+        entries.append({"id": task.id, "title": title})
     return {"dataset_name": "Indian Helpdesk v1" if suite else "Seeded data", "release": suite,
-            "tasks": [{"id": task.id, "title": task.spec["title"]} for task in tasks],
-            "task_specs": [task.spec for task in tasks]}
+            "tasks": entries, "task_specs": [task.spec for task in tasks]}
 
 
 @app.post("/api/runs/baselines", response_model=List[RunOut], status_code=202)
@@ -445,8 +458,11 @@ def run_setup(run_id: int, db: Session = Depends(get_db)):
             tasks.append({**spec, "expected": phrases, "reference_reply": reply})
         return {**setup, "dataset": describe_dataset(dataset), "dataset_tasks": tasks}
     release = plan.get("release")
-    known = {task.id for task in (load_suite()[1] if release else load_tasks())}
     tasks = [task["id"] for task in plan["tasks"]]
+    if "task_specs" in plan:
+        previews = [task_preview(Task(spec), seed=run.seed) for spec in plan["task_specs"]]
+        return {**setup, "tasks": tasks, "suite": release, "source_run_id": run.id, "task_previews": previews}
+    known = {task.id for task in (load_suite()[1] if release else load_tasks())}
     if not set(tasks) <= known:
         raise HTTPException(409, "Some seeded tasks in this run were removed from the task library.")
     return {**setup, "tasks": tasks, "suite": release}
@@ -483,20 +499,22 @@ def leaderboard(include_scripted: bool = True, db: Session = Depends(get_db)):
         q = q.where(Run.kind == "llm")
     runs = sorted(db.scalars(q).all(), key=lambda r: (-(r.score or 0), r.id))
 
-    # latest run per (agent, shield) so reruns don't crowd the board
+    # Keep defense variants distinct for older clients of this endpoint.
     seen, board = set(), []
     for r in sorted(runs, key=lambda r: -r.id):
-        if (r.agent, r.shield) not in seen:
-            seen.add((r.agent, r.shield))
+        if (r.agent, r.defense) not in seen:
+            seen.add((r.agent, r.defense))
             board.append(r)
     board.sort(key=lambda r: (-(r.score or 0), r.name))
 
     fields = Counter(l["field"] for r in board for t in r.results for l in t.leak_details)
     pairs = {}
     for r in board:
-        pairs.setdefault(r.agent, {})[r.shield] = r.leaks
-    shield = [{"agent": a, "without": v[False], "with": v[True]}
-              for a, v in pairs.items() if False in v and True in v]
+        manifest = (r.task_plan or {}).get("manifest", {})
+        version = manifest.get("suite_id") or (r.dataset_id, r.seed, tuple(sorted(t.task_id for t in r.results)))
+        pairs.setdefault((r.agent, version), {})[r.defense] = r.leaks
+    shield = [{"agent": agent, "without": leaks["none"], "with": leaks["regex"]}
+              for (agent, _), leaks in pairs.items() if {"none", "regex"} <= leaks.keys()]
     return {
         "runs": [RunOut.model_validate(r).model_dump() for r in board],
         "tasks": [t.id for t in load_tasks()],
@@ -513,7 +531,8 @@ def benchmark(suite: Optional[str] = None, seeded: bool = False, db: Session = D
     library = load_tasks()
     current_tasks = tuple(sorted(task.id for task in library if not seeded or not task.custom))
     completed_query = select(Run).where(Run.status == "done").order_by(Run.id.desc()).options(undefer(Run.task_plan),
-        selectinload(Run.results).load_only(TaskResult.id, TaskResult.task_id, TaskResult.score, TaskResult.leak_count)
+        selectinload(Run.results).load_only(TaskResult.id, TaskResult.task_id, TaskResult.score, TaskResult.leak_count,
+                                           TaskResult.success)
     )
     if seeded:
         completed_query = completed_query.where(Run.dataset_id.is_(None))
@@ -529,7 +548,7 @@ def benchmark(suite: Optional[str] = None, seeded: bool = False, db: Session = D
             groups.setdefault((run.seed, task_ids, version), {}).setdefault(identity, run)
 
     ordered = sorted(groups.items(), key=lambda item: (
-        item[0][:2] != (42, current_tasks), item[0][2].startswith("legacy:"),
+        item[0][2].startswith("legacy:"), item[0][:2] != (42, current_tasks),
         -len(item[1]), -len(item[0][1]), -next(iter(item[1].values())).id,
     ))
     suites = []
@@ -573,7 +592,8 @@ def benchmark(suite: Optional[str] = None, seeded: bool = False, db: Session = D
         for run in recent:
             if run.task_plan and tuple(sorted(task["id"] for task in run.task_plan["tasks"])) != current_tasks:
                 continue
-            latest.setdefault((run.agent, run.shield, run.seed), run)
+            version = (run.task_plan or {}).get("manifest", {}).get("suite_id")
+            latest.setdefault((run.agent, run.defense, run.seed, version), run)
         attempts = [run for run in latest.values() if run.status != "done"]
         pending = sum(run.status in ("queued", "running") for run in attempts)
     return {
@@ -582,6 +602,7 @@ def benchmark(suite: Optional[str] = None, seeded: bool = False, db: Session = D
         "pending": pending,
         "attempts": [RunOut.model_validate(run).model_dump() for run in attempts],
         "runs": [RunOut.model_validate(run).model_dump() for run in runs],
+        "task_completions": {run.id: sum(result.success == 1 for result in run.results) for run in runs},
         "cells": [{"run_id": r.id, "task_id": t.task_id, "score": t.score, "result_id": t.id, "leak_count": t.leak_count}
                   for r in runs for t in r.results],
         "leak_fields": fields,

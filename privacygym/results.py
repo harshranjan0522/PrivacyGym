@@ -4,7 +4,7 @@ import json
 import re
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Union
 
 RESULTS = Path("results")
 
@@ -32,11 +32,17 @@ def summarize(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     }
 
 
-def run_name(agent_name: str, defense: str) -> str:
+def _defense_name(shield: Union[bool, str]) -> str:
+    return ("regex" if shield else "none") if isinstance(shield, bool) else shield
+
+
+def run_name(agent_name: str, shield: Union[bool, str]) -> str:
+    defense = _defense_name(shield)
     return agent_name + {"none": "", "regex": " + shield", "policy": " + policy shield"}[defense]
 
 
-def save_run(agent_name: str, kind: str, defense: str, seed: int, rows, folder: Path = RESULTS, *, manifest=None) -> Path:
+def save_run(agent_name: str, kind: str, shield: Union[bool, str], seed: int, rows, folder: Path = RESULTS, *, manifest=None) -> Path:
+    defense = _defense_name(shield)
     folder.mkdir(exist_ok=True)
     name = run_name(agent_name, defense)
     finished = datetime.now()

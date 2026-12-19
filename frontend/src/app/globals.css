@@ -641,7 +641,8 @@ mark.leak { background: var(--leak-bg); color: var(--bad); padding: 0 3px; borde
 .leak-sources small { display: block; color: var(--soft); }
 .leak-sources .pill { flex: none; }
 
-.release { display: grid; gap: 38px; }
+.release { display: grid; grid-template-columns: minmax(0, 1fr); gap: 38px; }
+.release > section { min-width: 0; }
 .release .hero { margin-bottom: 0; }
 .release .hero-copy { max-width: 69ch; }
 .release-table { margin-block: 16px; }

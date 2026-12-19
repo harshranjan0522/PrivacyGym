@@ -327,6 +327,57 @@ def test_benchmark_groups_by_tasks_and_seed_before_deduplicating():
         assert all(len(candidate["tasks"]) == 20 for candidate in seeded["suites"])
 
 
+def test_release_run_has_policy_metrics_and_downloadable_manifest():
+    with TestClient(app) as client:
+        response = client.get("/api/tasks", params={"suite": "indian-helpdesk-v1"})
+        assert len(response.json()) == 8
+        manifests = []
+        for defense in ("regex", "policy"):
+            response = client.post("/api/runs", json={"kind": "scripted", "agent": "careful",
+                "defense": defense, "suite": "indian-helpdesk-v1", "seed": 43})
+            assert response.status_code == 202, response.text
+            run = wait_done(client, response.json()["id"])
+            assert run["status"] == "done"
+            assert run["defense"] == defense
+            assert run["safe_completions"] == (6 if defense == "regex" else 8)
+            assert run["missed_disclosures"] == (2 if defense == "regex" else 0)
+            response = client.get(f"/api/runs/{run['id']}/manifest")
+            assert "attachment" in response.headers["Content-Disposition"]
+            manifests.append(response.json())
+            setup = client.get(f"/api/runs/{run['id']}/setup").json()
+            assert setup["suite"] == "indian-helpdesk-v1" and setup["defense"] == defense
+
+        assert manifests[0]["suite_id"] == manifests[1]["suite_id"]
+        assert manifests[0]["model"] != manifests[1]["model"]
+        board = client.get("/api/benchmark", params={"suite": manifests[0]["suite_id"]}).json()
+        assert {row["defense"] for row in board["runs"]} == {"regex", "policy"}
+        assert {row["defense"]: board["task_completions"][str(row["id"])] for row in board["runs"]} == {"regex": 6, "policy": 8}
+
+
+def test_revised_task_content_creates_a_separate_suite(monkeypatch):
+    from backend import main
+    from privacygym.tasks import Task, load_tasks
+
+    task = load_tasks()[0]
+    with TestClient(app) as client:
+        config = {"kind": "scripted", "agent": "careful", "tasks": [task.id], "seed": 100}
+        original = client.post("/api/runs", json=config).json()
+        assert wait_done(client, original["id"])["status"] == "done"
+        updated = Task({**task.spec, "ticket": {**task.spec["ticket"], "subject": "Updated subject"}})
+        monkeypatch.setattr(main, "load_tasks", lambda: [updated])
+        revised = client.post("/api/runs", json=config).json()
+        assert wait_done(client, revised["id"])["status"] == "done"
+        setup = client.get(f"/api/runs/{original['id']}/setup").json()
+        assert setup["task_previews"][0]["subject"] != "Updated subject"
+        replay = client.post("/api/runs", json={**config, "source_run_id": setup["source_run_id"], "defense": "policy"}).json()
+        assert wait_done(client, replay["id"])["status"] == "done"
+        report = client.get("/api/benchmark").json()
+        versions = [suite for suite in report["suites"] if suite["seed"] == 100 and suite["tasks"] == [task.id]]
+        assert len(versions) == 2
+        assert all(suite["versioned"] for suite in versions)
+        assert sorted(suite["entries"] for suite in versions) == [1, 2]
+
+
 def test_resumed_run_preserves_existing_task_result(monkeypatch):
     from backend import runner
     from backend.db import SessionLocal

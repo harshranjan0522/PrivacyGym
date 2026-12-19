@@ -97,7 +97,9 @@ export type Dataset = {
 export type DataAnswers = { model: string; business: string; records: string; private_fields: string; count: number; questions?: string[] };
 export type DataQuestions = Record<"records" | "private_fields", string>;
 export type RunSetup = { seed: number; shield: boolean; defense: Defense } & (
-  { dataset: Dataset; dataset_tasks: DatasetTask[] } | { tasks: string[]; suite: ReleaseSuite | null });
+  { dataset: Dataset; dataset_tasks: DatasetTask[] } | {
+    tasks: string[]; suite: ReleaseSuite | null; source_run_id?: number; task_previews?: Task[];
+  });
 
 export type Task = {
   id: string;
@@ -171,6 +173,7 @@ export type Benchmark = {
   pending: number;
   attempts: Run[];
   runs: Run[];
+  task_completions: Record<number, number>;
   cells: (Leaderboard["cells"][number] & { leak_count: number })[];
   leak_fields: Record<number, Record<string, number>>;
   comparison_keys: Record<number, string>;
@@ -210,7 +213,7 @@ export const api = {
   retryRun: (id: number) => req<Run>(`/runs/${id}/retry`, { method: "POST" }),
   result: (id: number, signal?: AbortSignal) => req<TaskResultDetail>(`/results/${id}`, { signal }),
   startRun: (body: { kind: string; agent: string; defense: Defense; seed: number; tasks?: string[]; suite?: ReleaseSuite; min_interval: number;
-    dataset_id?: string; dataset_tasks?: DatasetTask[]; share_uploaded_data?: boolean }) =>
+    source_run_id?: number; dataset_id?: string; dataset_tasks?: DatasetTask[]; share_uploaded_data?: boolean }) =>
     req<Run>("/runs", { method: "POST", body: JSON.stringify(body) }),
   importDataset: (file: File) => req<Dataset>("/datasets/import", {
     method: "POST", body: file, headers: { "Content-Type": "application/octet-stream", "X-File-Name": encodeURIComponent(file.name) },
